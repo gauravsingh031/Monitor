@@ -2,7 +2,7 @@
 
 | Layer | Command | What it proves |
 |---|---|---|
-| Extension unit + scenario (68 tests) | `cd extension; npm test` | engine, privacy filter, outbox, dispatcher, transport, tracker against a fake browser with a manual clock |
+| Extension unit + scenario (74 tests) | `cd extension; npm test` | engine, privacy filter, outbox, dispatcher, transport, tracker against a fake browser with a manual clock |
 | .NET (21 tests) | `cd windows; dotnet test` | framing, validation, dedupe, ordering, gaps, SQLite persistence, usage view, named pipe + origin allow-list |
 | End-to-end smoke | see below | real NativeHost.exe + Receiver.exe + SQLite over Chrome's stdio framing |
 
@@ -27,7 +27,7 @@ node tools/smoke-test.mjs windows\NivoraPulse.Receiver\bin\Release\net10.0\Nivor
 | Accurate time | "accurate time calculation…" (midnight split), engine.test.js (no overlap, no negative time) |
 | Multiple browser instances | "multiple browser instances…"; ReceiverTests "independent sequences" |
 | Duplicates / out-of-order | ReceiverTests (retransmit, reorder, hole), outbox-dispatcher "lost ack" |
-| Dashboard data | dashboard.test.js (hourly/daily split, live segment, CSV safety, 90-day retention) |
+| Dashboard data + deletion | dashboard.test.js (hourly/daily split, live segment, CSV safety, 90-day retention, delete site/period/all, no resurrection of the open visit) |
 | Privacy | pause/disabled/excluded/incognito/restricted/whitelisted-fields tests; domain.test.js; ReceiverTests URL stripping |
 
 ## Manual checklist (needs a real browser)

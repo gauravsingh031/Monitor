@@ -98,9 +98,33 @@ function renderSites(s) {
     const bar = el('div', { className: 'meter' }, el('span', { style: `width:${Math.max(2, Math.round(r.share * 100))}%` }));
     return el('tr', {}, el('td', { textContent: String(i + 1) }), el('td', { textContent: r.domain, className: 'domain' }),
       el('td', { textContent: fmtDuration(r.ms), className: 'num' }),
-      el('td', {}, bar, el('span', { className: 'pct', textContent: `${Math.round(r.share * 100)}%` })));
+      el('td', {}, bar, el('span', { className: 'pct', textContent: `${Math.round(r.share * 100)}%` })),
+      el('td', {}, el('button', { className: 'secondary small danger-btn', textContent: 'Delete', title: `Delete ${r.domain} from this period`,
+        onclick: () => removeSite(r.domain, r.ms) })));
   }));
 }
+
+const periodName = () => (days === 1 ? 'today' : `the last ${days} days`);
+
+async function remove(request, confirmText, doneText) {
+  if (!confirm(confirmText)) return;
+  const next = await chrome.runtime.sendMessage({ type: 'deleteStats', days, ...request });
+  const msg = $('delMsg');
+  if (!next || next.error) { msg.textContent = 'Could not delete: ' + (next?.error ?? 'no response'); msg.className = 'msg err'; return; }
+  data = next; render();
+  msg.textContent = doneText; msg.className = 'msg ok';
+}
+
+const removeSite = (domain, ms) => remove({ scope: 'site', domain },
+  `Delete ${domain} (${fmtDuration(ms)}) from ${periodName()}?\n\nThis cannot be undone. Copies already sent to the Nivora Pulse Windows app are not removed.`,
+  `Deleted ${domain} from ${periodName()}.`);
+
+$('delRange').addEventListener('click', () => remove({ scope: 'range' },
+  `Delete ALL tracked data for ${periodName()}?\n\nThis cannot be undone. Copies already sent to the Nivora Pulse Windows app are not removed.`,
+  `Deleted data for ${periodName()}.`));
+$('delAll').addEventListener('click', () => remove({ scope: 'all' },
+  'Delete ALL tracked data stored in this extension, for every day?\n\nThis cannot be undone. Copies already sent to the Nivora Pulse Windows app are not removed.',
+  'Deleted all data.'));
 
 for (const b of document.querySelectorAll('[data-days]')) {
   b.addEventListener('click', () => { days = Number(b.dataset.days); history.replaceState(null, '', `?days=${days}`); showAll = false; load(); });

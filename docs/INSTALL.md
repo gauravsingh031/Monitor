@@ -26,7 +26,7 @@ Do this once per browser (Chrome and Edge each get their own instance ID; both f
 
 ## 3. See the data
 Click the toolbar icon → **Dashboard** (or Settings → "Open the activity dashboard"): totals, a per-hour / per-day chart,
-top sites, 1/7/30/90-day ranges and CSV export. It reads the extension's own local data (last 90 days), so it works even
+top sites, 1/7/30/90-day ranges, CSV export and deletion (per site, per period, or everything; this removes only the extension's local statistics, not events already stored by the Windows app). It reads the extension's own local data (last 90 days), so it works even
 when the Windows app is not running.
 
 The Windows app keeps the full history in SQLite. For ad-hoc queries from a console:

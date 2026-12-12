@@ -12,7 +12,7 @@ export const startOfLocalDay = ms => { const d = new Date(ms); d.setHours(0, 0, 
 
 const nextLocalHour = ms => { const d = new Date(ms); d.setHours(d.getHours() + 1, 0, 0, 0); return d.getTime(); };
 
-const emptyDay = date => ({ date, totalMs: 0, estimatedMs: 0, domains: {}, hours: new Array(24).fill(0) });
+const emptyDay = date => ({ date, totalMs: 0, estimatedMs: 0, estimatedByDomain: {}, domains: {}, hours: new Array(24).fill(0) });
 
 const normalizeDay = (raw, date) => {
   const day = { ...emptyDay(date), ...(raw ?? {}), date };
@@ -33,16 +33,30 @@ export function splitParts(startedAt, endedAt) {
 
 function applyPart(day, part, domain, estimated) {
   day.totalMs += part.ms;
-  if (estimated) day.estimatedMs += part.ms;
+  if (estimated) {
+    day.estimatedMs += part.ms;
+    day.estimatedByDomain ??= {};
+    day.estimatedByDomain[domain] = (day.estimatedByDomain[domain] ?? 0) + part.ms;
+  }
   day.hours[part.hour] += part.ms;
   day.domains[domain] = (day.domains[domain] ?? 0) + part.ms;
 }
+
+/** The last `days` local day keys, oldest first. */
+export function datesForRange(nowMs, days) {
+  const dates = [];
+  for (let i = days - 1; i >= 0; i--) { const d = new Date(nowMs); d.setDate(d.getDate() - i); dates.push(dayKey(d.getTime())); }
+  return dates;
+}
+
+const FLOOR_KEY = 'statsFloor';
 
 export class StatsStore {
   constructor(storage) { this.storage = storage; }
 
   /** Adds a closed segment, split per local hour so each hour and each day gets its own share. */
   async addSegment({ domain, startedAt, endedAt, estimated }) {
+    startedAt = await this.clipStart(domain, startedAt);
     if (!(endedAt > startedAt)) return;
     const parts = splitParts(startedAt, endedAt);
     const keys = [...new Set(parts.map(p => 'stats:' + p.date))];
@@ -63,17 +77,77 @@ export class StatsStore {
    * `live` = the currently open segment {domain, startedAt, endedAt}; it is merged into the result in memory only.
    */
   async getRange(nowMs, days, live = null) {
-    const dates = [];
-    for (let i = days - 1; i >= 0; i--) { const d = new Date(nowMs); d.setDate(d.getDate() - i); dates.push(dayKey(d.getTime())); }
+    const dates = datesForRange(nowMs, days);
     const got = await this.storage.get(dates.map(d => 'stats:' + d));
     const result = dates.map(date => normalizeDay(got['stats:' + date], date));
-    if (live && live.endedAt > live.startedAt) {
-      for (const p of splitParts(live.startedAt, live.endedAt)) {
+    const liveStart = live ? await this.clipStart(live.domain, live.startedAt) : 0;
+    if (live && live.endedAt > liveStart) {
+      for (const p of splitParts(liveStart, live.endedAt)) {
         const day = result.find(r => r.date === p.date);
         if (day) applyPart(day, p, live.domain, !!live.estimated);
       }
     }
     return result;
+  }
+
+  // ---- deletion ----
+  // Time that was already running when the user deleted (the still-open visit) must not reappear when that visit ends,
+  // so deletions record a "cleared at" floor; anything before it is ignored for the affected scope.
+
+  /** Earliest moment from which time for `domain` may still be counted. */
+  async clipStart(domain, startedAt) {
+    const f = (await this.storage.get(FLOOR_KEY))[FLOOR_KEY];
+    return f ? Math.max(startedAt, f.all ?? 0, f.domains?.[domain] ?? 0) : startedAt;
+  }
+
+  async #setFloor(nowMs, domain = null) {
+    const f = (await this.storage.get(FLOOR_KEY))[FLOOR_KEY] ?? { all: 0, domains: {} };
+    f.domains ??= {};
+    if (domain) f.domains[domain] = nowMs; else f.all = nowMs;
+    await this.storage.set({ [FLOOR_KEY]: f });
+  }
+
+  /** Deletes everything. */
+  async deleteAll(nowMs) {
+    const keys = Object.keys(await this.storage.get(null)).filter(k => k.startsWith('stats:'));
+    if (keys.length) await this.storage.remove(keys);
+    await this.#setFloor(nowMs);
+  }
+
+  /** Deletes the given local days (keys like "2026-12-12"). */
+  async deleteDays(dates, nowMs) {
+    await this.storage.remove(dates.map(d => 'stats:' + d));
+    if (dates.includes(dayKey(nowMs))) await this.#setFloor(nowMs);
+  }
+
+  /**
+   * Removes one site from the given days. Totals, the per-site list and the estimated share stay exact; the hourly
+   * chart is reduced proportionally because hours are not stored per site.
+   */
+  async deleteDomain(domain, dates, nowMs) {
+    const keys = dates.map(d => 'stats:' + d);
+    const got = await this.storage.get(keys);
+    const toSet = {}, toRemove = [];
+    for (const k of keys) {
+      if (!got[k]) continue;
+      const day = normalizeDay(got[k], k.slice(6));
+      const ms = day.domains[domain];
+      if (!ms) continue;
+      const remaining = day.totalMs - ms;
+      if (remaining <= 0) { toRemove.push(k); continue; }
+      const ratio = remaining / day.totalMs;
+      day.hours = day.hours.map(h => Math.round(h * ratio));
+      // exact when the per-site estimated split is known (records written since deletion support), else proportional
+      const est = day.estimatedByDomain?.[domain];
+      day.estimatedMs = est !== undefined ? Math.max(0, day.estimatedMs - est) : Math.round(day.estimatedMs * ratio);
+      if (day.estimatedByDomain) delete day.estimatedByDomain[domain];
+      day.totalMs = remaining;
+      delete day.domains[domain];
+      toSet[k] = day;
+    }
+    if (Object.keys(toSet).length) await this.storage.set(toSet);
+    if (toRemove.length) await this.storage.remove(toRemove);
+    if (dates.includes(dayKey(nowMs))) await this.#setFloor(nowMs, domain);
   }
 
   async prune(nowMs) {

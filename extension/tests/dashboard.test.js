@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StatsStore, dayKey } from '../src/core/stats.js';
+import { StatsStore, dayKey, datesForRange } from '../src/core/stats.js';
+const dayKeys = datesForRange;
 import { summarize, hourlySeries, dailySeries, toCsv } from '../src/ui/dashboard-model.js';
 import { Harness, simple, MemoryStorage } from './helpers/fakes.js';
 
@@ -91,4 +92,75 @@ test('tracker.getDashboard: includes the still-open segment, clamps the range, r
   assert.equal(d.status, 'tracking');
   assert.equal((await h.tracker.getDashboard(100000)).days.length, 90);
   assert.equal((await h.tracker.getDashboard('junk')).days.length, 7);
+});
+
+// ---------- deletion ----------
+const withData = async () => {
+  const storage = new MemoryStorage(); const st = new StatsStore(storage); const now = at(12, 15);
+  await st.addSegment({ domain: 'a.com', startedAt: at(11, 10), endedAt: at(11, 10, 30), estimated: false });
+  await st.addSegment({ domain: 'b.com', startedAt: at(11, 10, 30), endedAt: at(11, 11), estimated: true });
+  await st.addSegment({ domain: 'a.com', startedAt: at(12, 9), endedAt: at(12, 9, 20), estimated: false });
+  return { storage, st, now };
+};
+
+test('delete site: only that site disappears, totals stay exact, hourly/estimated are reduced proportionally', async () => {
+  const { st, now } = await withData();
+  await st.deleteDomain('b.com', dayKeys(now, 7), now);
+  const [d11, d12] = await st.getRange(now, 2);
+  assert.deepEqual(Object.keys(d11.domains), ['a.com']);
+  assert.equal(d11.totalMs, 30 * MIN);
+  assert.equal(d11.estimatedMs, 0);                 // b.com was the estimated part
+  assert.equal(d11.hours[10], 30 * MIN);
+  assert.equal(d12.totalMs, 20 * MIN);              // other days untouched
+});
+
+test('delete site leaving nothing removes the empty day', async () => {
+  const { st, storage, now } = await withData();
+  await st.deleteDomain('a.com', dayKeys(now, 1), now);        // only today
+  assert.equal([...storage.data.keys()].some(k => k === 'stats:' + dayKey(now)), false);
+  assert.equal((await st.getRange(now, 2))[0].totalMs, 60 * MIN); // yesterday kept
+});
+
+test('delete period only touches the chosen days; delete all removes everything', async () => {
+  const { st, now } = await withData();
+  await st.deleteDays(dayKeys(now, 1), now);
+  const [d11, d12] = await st.getRange(now, 2);
+  assert.equal(d11.totalMs, 60 * MIN); assert.equal(d12.totalMs, 0);
+  await st.deleteAll(now);
+  assert.equal((await st.getRange(now, 7)).every(d => d.totalMs === 0), true);
+});
+
+test('time that was already running before a deletion is not resurrected when the visit ends', async () => {
+  const h = await new Harness({ browser: simple() }).boot();
+  await h.focus(1);
+  await h.advance(60 * S);
+  await h.tracker.deleteStats({ scope: 'site', domain: 'github.com', days: 1 });
+  assert.equal((await h.tracker.getDashboard(1)).days[0].totalMs, 0);   // live time hidden too
+  assert.equal((await h.tracker.getState()).todayMs, 0);
+  await h.advance(30 * S).activate(1, 12);                              // visit ends: only the 30 s after deletion count
+  const d = (await h.tracker.getDashboard(1)).days[0];
+  assert.equal(d.domains['github.com'], 30 * S);
+  await h.advance(10 * S).blur();
+  assert.equal((await h.stats.getDay(h.now)).totalMs, 40 * S);          // 30 s github + 10 s docs
+});
+
+test('delete all while tracking: everything before now is gone, later time counts again', async () => {
+  const h = await new Harness({ browser: simple() }).boot();
+  await h.focus(1);
+  await h.advance(60 * S).activate(1, 12);
+  await h.advance(20 * S);
+  await h.tracker.deleteStats({ scope: 'all' });
+  assert.equal((await h.tracker.getDashboard(30)).days.reduce((s, d) => s + d.totalMs, 0), 0);
+  await h.advance(15 * S).blur();
+  assert.equal((await h.stats.getDay(h.now)).totalMs, 15 * S);
+});
+
+test('delete does not affect the outbox (events already queued/sent are unchanged) and rejects bad requests', async () => {
+  const h = await new Harness({ browser: simple() }).boot();
+  await h.focus(1); await h.advance(5 * S).blur();
+  const pending = h.outbox.pending;
+  await h.tracker.deleteStats({ scope: 'all' });
+  assert.equal(h.outbox.pending, pending);
+  await assert.rejects(h.tracker.deleteStats({ scope: 'bogus' }), /Invalid/);
+  await assert.rejects(h.tracker.deleteStats({ scope: 'site' }), /Invalid/);
 });

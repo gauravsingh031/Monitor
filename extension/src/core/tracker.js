@@ -10,7 +10,7 @@
 import { SessionEngine, EventType, Quality } from './session-engine.js';
 import { sanitizeUrl, isExcluded } from './domain.js';
 import { loadSettings, isTrackingActive } from './settings.js';
-import { startOfLocalDay } from './stats.js';
+import { startOfLocalDay, datesForRange } from './stats.js';
 
 const STATE_KEY = 'tracker:state';
 const WINDOW_ID_NONE = -1;
@@ -154,7 +154,8 @@ export class Tracker {
     const s = this.settings;
     const seg = this.engine.segment;
     const day = await this.stats.getDay(now);
-    const openMs = seg ? Math.max(0, now - Math.max(seg.startedAt, startOfLocalDay(now))) : 0;
+    const openStart = seg ? await this.stats.clipStart(seg.domain, seg.startedAt) : 0; // respects deletions
+    const openMs = seg ? Math.max(0, now - Math.max(openStart, startOfLocalDay(now))) : 0;
     let status = 'waiting';
     if (!s.enabled) status = 'disabled';
     else if (s.paused) status = 'paused';
@@ -185,6 +186,23 @@ export class Tracker {
       now, status: state.status, browser: this.browser, connection: state.connection,
       trackFullUrl: this.settings.trackFullUrl,
     };
+  }
+
+  /**
+   * User-requested deletion of locally stored statistics (serialized with writes so a closing visit cannot resurrect it).
+   * scope: 'all' | 'range' (last `days` days) | 'site' (one domain within the last `days` days).
+   * Does not touch events already delivered to the Windows app.
+   */
+  async deleteStats({ scope, days, domain } = {}) {
+    const validSite = scope === 'site' && typeof domain === 'string' && domain.length > 0 && domain.length <= 253;
+    if (scope !== 'all' && scope !== 'range' && !validSite) throw new Error('Invalid delete request');
+    const n = Math.min(90, Math.max(1, Math.round(Number(days)) || 1));
+    return this.#run(async () => {
+      const now = this.clock();
+      if (scope === 'all') await this.stats.deleteAll(now);
+      else if (scope === 'range') await this.stats.deleteDays(datesForRange(now, n), now);
+      else await this.stats.deleteDomain(domain, datesForRange(now, n), now);
+    });
   }
 
   // ---------- internals ----------

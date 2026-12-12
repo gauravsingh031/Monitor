@@ -35,11 +35,21 @@
   <section class="card">
     <h2>Top sites</h2>
     <table class="sites">
-      <thead><tr><th>#</th><th>Website</th><th class="num">Time</th><th>Share</th></tr></thead>
+      <thead><tr><th>#</th><th>Website</th><th class="num">Time</th><th>Share</th><th><span class="sr">Delete</span></th></tr></thead>
       <tbody id="sites"></tbody>
     </table>
     <div id="empty" class="hint" hidden>No activity recorded in this period yet. Browse for a minute and come back.</div>
     <button id="more" class="secondary" hidden>Show all</button>
+  </section>
+
+  <section class="card danger">
+    <h2>Your data</h2>
+    <p class="hint">Deleting removes the statistics stored in this extension. Activity events that were already sent to the Nivora Pulse Windows app stay in its database.</p>
+    <div class="dash-actions">
+      <button id="delRange" class="secondary danger-btn">Delete this period</button>
+      <button id="delAll" class="secondary danger-btn">Delete all data</button>
+    </div>
+    <div id="delMsg" class="msg" role="status"></div>
   </section>
 
   <p class="hint">
