@@ -1,0 +1,250 @@
+// Orchestrator: turns browser notifications into engine transitions, events (-> outbox) and stats.
+//
+// Design rules
+//  * Every notification only means "something may have changed". We then ask the browser for the ground truth
+//    (focused window + its active tab + idle state) instead of trusting event payloads or ordering.
+//  * All work is serialized on one promise chain, so seq numbers and engine state never interleave even though
+//    chrome fires events concurrently and the service worker can be killed at any await.
+//  * State needed after a service-worker restart is persisted after every transition (tiny: one key).
+
+import { SessionEngine, EventType, Quality } from './session-engine.js';
+import { sanitizeUrl, isExcluded } from './domain.js';
+import { loadSettings, isTrackingActive } from './settings.js';
+import { startOfLocalDay } from './stats.js';
+
+const STATE_KEY = 'tracker:state';
+const WINDOW_ID_NONE = -1;
+
+const DEFAULT_META = () => ({ idleState: 'active', idleReported: false, windowFocused: false, lastWindowId: null });
+
+export class Tracker {
+  #queue = Promise.resolve();
+  #lastBadge = '';
+
+  /**
+   * @param {object} d
+   * @param d.api       {getLastFocusedWindow, getActiveTab, queryIdleState, setIdleInterval, setBadge}
+   * @param d.storage   chrome.storage.local-like (persistent)
+   * @param d.sessionStorage chrome.storage.session-like (cleared when the browser restarts / extension reloads)
+   */
+  constructor({ api, storage, sessionStorage, outbox, dispatcher, stats, browser, instanceId, clock = () => Date.now(), newId = () => crypto.randomUUID(), log = () => {} }) {
+    Object.assign(this, { api, storage, sessionStorage, outbox, dispatcher, stats, browser, instanceId, clock, newId, log });
+    this.engine = new SessionEngine({ newId });
+    this.meta = DEFAULT_META();
+    this.settings = null;
+  }
+
+  // ---------- lifecycle ----------
+
+  init() {
+    return this.#run(async () => {
+      this.settings = await loadSettings(this.storage);
+      const saved = (await this.storage.get(STATE_KEY))[STATE_KEY];
+      this.engine = new SessionEngine({ state: saved?.engine, newId: this.newId });
+      this.meta = { ...DEFAULT_META(), ...saved?.meta };
+
+      // storage.session survives service-worker restarts but not a browser restart or extension reload.
+      // If the marker is missing, whatever was open before is from a previous run and must be closed (estimated).
+      const fresh = !(await this.sessionStorage.get('alive')).alive;
+      await this.sessionStorage.set({ alive: true });
+      await this.api.setIdleInterval(this.settings.idleThresholdSec);
+      if (fresh) this.meta = { ...DEFAULT_META(), idleState: await this.api.queryIdleState(this.settings.idleThresholdSec) };
+      await this.#step(t => this.engine.reconcile(t, this.clock(), fresh ? 'startup' : 'worker_restart', { forceClose: fresh }));
+      await this.stats.prune(this.clock());
+    });
+  }
+
+  // ---------- browser notifications ----------
+
+  onTabActivated() { return this.#run(() => this.#apply('tab_switch')); }
+
+  onTabUpdated(tabId, changeInfo, tab) {
+    // Only an actual URL change of the visible tab matters. Everything else (title, favicon, loading) is ignored.
+    if (changeInfo?.url === undefined || !tab?.active) return Promise.resolve();
+    return this.#run(() => this.#apply('navigation'));
+  }
+
+  onTabReplaced() { return this.#run(() => this.#apply('navigation')); }
+
+  onTabRemoved(tabId) {
+    return this.#run(async () => {
+      const result = this.engine.tabClosed(tabId, this.clock());
+      if (result.events.length === 0) return; // not the tab we were tracking: report nothing
+      await this.#commit(result);
+      await this.#apply('tab_closed'); // whichever tab the browser shows next (or none)
+    });
+  }
+
+  onWindowFocusChanged(windowId) {
+    return this.#run(async () => {
+      const now = this.clock();
+      const focused = windowId !== WINDOW_ID_NONE;
+      const target = await this.#computeTarget();
+      const drafts = [];
+      if (isTrackingActive(this.settings)) {
+        if (focused && target && (!this.meta.windowFocused || this.meta.lastWindowId !== windowId)) {
+          drafts.push({ eventType: EventType.WINDOW_FOCUSED, at: now, windowId, tabId: target.tabId, reason: 'window_focus' });
+        } else if (!focused && this.engine.session && this.meta.windowFocused) {
+          drafts.push({ eventType: EventType.WINDOW_BLURRED, at: now, windowId: this.meta.lastWindowId, reason: 'window_blur' });
+        }
+      }
+      this.meta.windowFocused = focused;
+      if (focused) this.meta.lastWindowId = windowId;
+      await this.#emitAll(drafts);
+      await this.#commit(this.engine.apply(target, now, focused ? 'window_focus' : 'window_blur'));
+    });
+  }
+
+  onIdleStateChanged(state) {
+    return this.#run(async () => {
+      const now = this.clock();
+      this.meta.idleState = state;
+      if (!isTrackingActive(this.settings)) return this.#persist();
+
+      if (state === 'active') {
+        if (this.meta.idleReported) {
+          this.meta.idleReported = false;
+          await this.#emitAll([{ eventType: EventType.IDLE_ENDED, at: now, reason: 'idle_ended' }]);
+        }
+        return this.#apply('idle_ended');
+      }
+      if (this.engine.hasOpenState && !this.meta.idleReported) {
+        // chrome.idle reports "idle" only after `threshold` seconds without input, so the user actually stopped then.
+        const backdate = state === 'idle' ? this.settings.idleThresholdSec * 1000 : 0;
+        const startedAt = this.engine.segment?.startedAt ?? this.engine.session?.startedAt ?? now;
+        const endAt = Math.max(now - backdate, startedAt);
+        this.meta.idleReported = true;
+        await this.#emitAll([{
+          eventType: EventType.IDLE_STARTED, at: endAt, reason: state,
+          dataQuality: backdate > 0 ? Quality.ESTIMATED : Quality.OBSERVED,
+        }]);
+        await this.#commit(this.engine.apply(null, now, state, { endAt, estimated: backdate > 0 }));
+      } else {
+        await this.#persist();
+      }
+    });
+  }
+
+  /** 30-second heartbeat alarm: keeps lastSeenAt fresh, detects sleep/crash gaps and retries delivery. */
+  async onHeartbeat() {
+    await this.#run(async () => {
+      if (this.engine.hasOpenState) await this.#step(t => this.engine.reconcile(t, this.clock(), 'heartbeat'));
+    });
+    await this.dispatcher.flush();
+  }
+
+  onSettingsChanged() {
+    return this.#run(async () => {
+      const prev = this.settings;
+      this.settings = await loadSettings(this.storage);
+      if (prev.idleThresholdSec !== this.settings.idleThresholdSec) await this.api.setIdleInterval(this.settings.idleThresholdSec);
+      const cause = !this.settings.enabled ? 'disabled' : this.settings.paused ? 'paused' : 'settings_changed';
+      if (prev.trackFullUrl !== this.settings.trackFullUrl && this.engine.segment) {
+        // Same page, different recording granularity: close cleanly instead of faking a navigation.
+        await this.#commit(this.engine.apply(null, this.clock(), 'settings_changed'));
+      }
+      await this.#apply(cause);
+    });
+  }
+
+  // ---------- queries for the UI (read-only, not queued) ----------
+
+  async getState() {
+    const now = this.clock();
+    const s = this.settings;
+    const seg = this.engine.segment;
+    const day = await this.stats.getDay(now);
+    const openMs = seg ? Math.max(0, now - Math.max(seg.startedAt, startOfLocalDay(now))) : 0;
+    let status = 'waiting';
+    if (!s.enabled) status = 'disabled';
+    else if (s.paused) status = 'paused';
+    else if (seg) status = 'tracking';
+    else if (this.meta.idleState !== 'active') status = 'idle';
+    return {
+      status,
+      browser: this.browser,
+      current: seg ? { domain: seg.domain, url: seg.url, startedAt: seg.startedAt } : null,
+      todayMs: day.totalMs + openMs,
+      todayEstimatedMs: day.estimatedMs,
+      topDomains: Object.entries(day.domains).sort((a, b) => b[1] - a[1]).slice(0, 5),
+      settings: s,
+      connection: this.dispatcher.snapshot(),
+      now,
+    };
+  }
+
+  // ---------- internals ----------
+
+  #run(fn) {
+    const p = this.#queue.then(fn);
+    this.#queue = p.catch(err => this.log('error', err));
+    return p;
+  }
+
+  async #computeTarget() {
+    if (!this.settings || !isTrackingActive(this.settings) || this.meta.idleState !== 'active') return null;
+    const win = await this.api.getLastFocusedWindow();
+    // Not focused (another app, DevTools, lock screen) or minimized => nothing is being viewed.
+    if (!win || !win.focused || win.state === 'minimized' || win.incognito) return null;
+    const tab = await this.api.getActiveTab(win.id);
+    if (!tab || tab.incognito) return null; // never record private browsing, even if the user enabled the extension there
+    const clean = sanitizeUrl(tab.url || tab.pendingUrl, { fullUrl: this.settings.trackFullUrl });
+    if (!clean || isExcluded(clean.domain, this.settings.excludedDomains)) return null; // restricted page / excluded site
+    return { tabId: tab.id, windowId: win.id, domain: clean.domain, url: clean.url };
+  }
+
+  async #apply(cause, opts) {
+    await this.#step(t => this.engine.apply(t, this.clock(), cause, opts));
+  }
+
+  async #step(transition) {
+    const target = await this.#computeTarget();
+    await this.#commit(transition(target));
+  }
+
+  async #commit({ events, segments }) {
+    await this.#emitAll(events);
+    for (const seg of segments) await this.stats.addSegment(seg);
+    await this.#persist();
+    await this.#updateBadge();
+  }
+
+  async #emitAll(drafts) {
+    for (const d of drafts) {
+      await this.outbox.append({
+        schemaVersion: 1,
+        eventId: this.newId(),
+        instanceId: this.instanceId,
+        eventType: d.eventType,
+        browser: this.browser,
+        domain: d.domain ?? null,
+        url: d.url ?? null,
+        timestamp: new Date(d.at).toISOString(),
+        tabId: d.tabId ?? null,
+        windowId: d.windowId ?? null,
+        sessionId: d.sessionId ?? this.engine.session?.id ?? null,
+        durationMs: d.durationMs ?? null,
+        previousDomain: d.previousDomain ?? null,
+        previousUrl: d.previousUrl ?? null,
+        reason: d.reason ?? null,
+        dataQuality: d.dataQuality ?? Quality.OBSERVED,
+        incognito: false,
+      });
+    }
+    if (drafts.length) this.dispatcher.kick();
+  }
+
+  #persist() {
+    return this.storage.set({ [STATE_KEY]: { engine: this.engine.snapshot(), meta: this.meta } });
+  }
+
+  async #updateBadge() {
+    const s = this.settings;
+    const b = !s.enabled ? { text: 'OFF', color: '#6b7280', title: 'Nivora Pulse: tracking is turned off' }
+      : s.paused ? { text: 'II', color: '#d97706', title: 'Nivora Pulse: paused' }
+        : { text: 'ON', color: '#0d9488', title: 'Nivora Pulse: tracking this browser' };
+    if (b.text === this.#lastBadge) return;
+    this.#lastBadge = b.text;
+    await this.api.setBadge(b);
+  }
+}

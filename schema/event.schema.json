@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nivora.invalid/schema/pulse-browser-event/1",
+  "title": "Nivora Pulse browser activity event (schemaVersion 1)",
+  "type": "object",
+  "required": ["schemaVersion", "eventId", "instanceId", "seq", "eventType", "browser", "timestamp", "dataQuality", "incognito"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "eventId": { "type": "string", "maxLength": 64, "description": "UUID; globally unique" },
+    "instanceId": { "type": "string", "description": "One per browser profile/extension install" },
+    "seq": { "type": "integer", "minimum": 1, "description": "Per-instance, strictly increasing; the receiver de-duplicates and orders on (instanceId, seq)" },
+    "eventType": { "enum": ["TAB_ACTIVATED", "TAB_DEACTIVATED", "URL_CHANGED", "WINDOW_FOCUSED", "WINDOW_BLURRED", "TAB_CLOSED", "SESSION_STARTED", "SESSION_ENDED", "IDLE_STARTED", "IDLE_ENDED"] },
+    "browser": { "enum": ["Chrome", "Edge"] },
+    "domain": { "type": ["string", "null"], "maxLength": 253 },
+    "url": { "type": ["string", "null"], "maxLength": 2048, "description": "null in domain-only mode (default). Never contains query, fragment or credentials." },
+    "timestamp": { "type": "string", "format": "date-time", "description": "UTC, when the thing happened (back-dated for idle / recovery)" },
+    "tabId": { "type": ["integer", "null"] },
+    "windowId": { "type": ["integer", "null"] },
+    "sessionId": { "type": ["string", "null"], "description": "Groups events of one continuous foreground browsing session" },
+    "durationMs": { "type": ["integer", "null"], "minimum": 0, "description": "TAB_DEACTIVATED / URL_CHANGED: the page visit that just ended. SESSION_ENDED: the whole session." },
+    "previousDomain": { "type": ["string", "null"], "description": "URL_CHANGED only" },
+    "previousUrl": { "type": ["string", "null"] },
+    "reason": { "type": ["string", "null"], "description": "tab_switch, navigation, window_blur, idle, locked, paused, time_gap, browser_restart, ..." },
+    "dataQuality": { "enum": ["OBSERVED", "ESTIMATED"] },
+    "incognito": { "const": false }
+  }
+}

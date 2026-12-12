@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nivora Pulse</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <header>
+    <h1>Nivora Pulse</h1>
+    <span id="status" class="pill">…</span>
+  </header>
+
+  <div class="label">Current website</div>
+  <div id="site" class="site">—</div>
+  <div id="hint" class="hint"></div>
+
+  <div class="grid">
+    <div><div class="label">Current session</div><div id="visit" class="big">—</div></div>
+    <div><div class="label">Today (browser)</div><div id="today" class="big">—</div></div>
+  </div>
+
+  <div class="label">Top sites today</div>
+  <ul id="top" class="top"></ul>
+
+  <footer>
+    <button id="toggle">Pause</button>
+    <button id="settings" class="secondary">Settings</button>
+  </footer>
+  <p id="conn" class="hint"></p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

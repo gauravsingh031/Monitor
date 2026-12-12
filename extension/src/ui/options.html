@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nivora Pulse – Settings</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+  <h1>Nivora Pulse – Browser Monitor settings</h1>
+  <p class="hint">Everything is recorded locally and sent only to the Nivora Pulse app on this PC. Nothing leaves your computer.</p>
+
+  <fieldset>
+    <legend>Tracking</legend>
+    <label class="row"><input type="checkbox" id="enabled"> Enable tracking</label>
+    <label class="row"><input type="radio" name="mode" value="domain"> Domain only <span class="hint">(default – e.g. “github.com”)</span></label>
+    <label class="row"><input type="radio" name="mode" value="url"> Domain + page path <span class="hint">(query strings, fragments and token-like path parts are always removed)</span></label>
+    <label class="row">Treat as idle after (seconds, 15–600)
+      <input type="number" id="idle" min="15" max="600" step="5"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Excluded websites</legend>
+    <p class="hint">One domain per line. Subdomains are excluded too. Excluded sites are never recorded and end the current session.</p>
+    <textarea id="excluded" rows="6" placeholder="mybank.com&#10;intranet.example.org"></textarea>
+  </fieldset>
+
+  <button id="save">Save settings</button>
+  <div id="saveMsg" class="msg"></div>
+
+  <fieldset>
+    <legend>Nivora Pulse app connection</legend>
+    <div id="connText">—</div>
+    <div id="connErr" class="hint"></div>
+    <button id="test" class="secondary">Test connection</button>
+  </fieldset>
+
+  <h2>What is collected</h2>
+  <ul class="plain hint">
+    <li>Collected: website domain (optionally the cleaned page path), tab/window ids, timestamps, durations.</li>
+    <li>Never collected: page content, titles, form data, passwords, cookies, tokens, query strings, fragments.</li>
+    <li>Private/incognito windows are never tracked. Only the active tab of the focused window counts.</li>
+  </ul>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

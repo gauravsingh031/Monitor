@@ -1,0 +1,51 @@
+import { fmtDuration, STATUS_TEXT, STATUS_HINT, connectionText } from './format.js';
+
+const $ = id => document.getElementById(id);
+let state = null;
+let receivedAt = 0;
+
+const send = msg => chrome.runtime.sendMessage(msg);
+
+async function refresh() {
+  const next = await send({ type: 'getState' });
+  if (next && !next.error) { state = next; receivedAt = Date.now(); }
+  render();
+}
+
+function render() {
+  if (!state) return;
+  const [label, cls] = STATUS_TEXT[state.status] ?? ['Unknown', 'off'];
+  $('status').textContent = label;
+  $('status').className = 'pill ' + cls;
+  $('hint').textContent = STATUS_HINT[state.status] ?? '';
+
+  const live = state.status === 'tracking' ? Date.now() - receivedAt : 0; // state.* was captured receivedAt ms ago
+  const cur = state.current;
+  $('site').textContent = cur ? (cur.url ?? cur.domain) : '—';
+  $('visit').textContent = cur ? fmtDuration(state.now - cur.startedAt + live) : '—';
+  $('today').textContent = fmtDuration(state.todayMs + live);
+
+  const top = $('top');
+  top.replaceChildren(...state.topDomains.map(([domain, ms]) => {
+    const li = document.createElement('li');
+    const a = document.createElement('span'); a.textContent = domain;
+    const b = document.createElement('span'); b.textContent = fmtDuration(ms);
+    li.append(a, b);
+    return li;
+  }));
+
+  const toggle = $('toggle');
+  toggle.disabled = !state.settings.enabled;
+  toggle.textContent = state.settings.paused ? 'Resume tracking' : 'Pause tracking';
+  $('conn').textContent = connectionText(state.connection);
+}
+
+$('toggle').addEventListener('click', async () => {
+  const next = await send({ type: 'updateSettings', patch: { paused: !state.settings.paused } });
+  if (next && !next.error) { state = next; receivedAt = Date.now(); render(); }
+});
+$('settings').addEventListener('click', () => { chrome.runtime.openOptionsPage(); window.close(); });
+
+refresh();
+setInterval(render, 1000);
+setInterval(refresh, 5000);
