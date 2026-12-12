@@ -1,4 +1,6 @@
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using NivoraPulse.Contracts;
 using NivoraPulse.Receiver;
 using static NivoraPulse.Tests.Json;
@@ -84,5 +86,49 @@ public class PipeServerTests
         Assert.Equal(0, store.Count("events"));
         cts.Cancel();
         await server.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Service_mode_pipe_with_explicit_acl_serves_an_allowed_user_end_to_end()
+    {
+        using var db = new TempDb(); using var store = db.Open();
+        var pipe = "pulse-test-" + Guid.NewGuid().ToString("N");
+        var me = WindowsIdentity.GetCurrent().User!.Value;
+        var options = new ReceiverOptions { PipeName = pipe, AllowedUserSids = [me] };
+        using var cts = new CancellationTokenSource();
+        var server = new PipeServer(options, new RequestHandler(store, () => T0.AddHours(1))).RunAsync(cts.Token);
+
+        // several sequential connections prove that creating the 2nd..nth pipe instance with the ACL works
+        for (var i = 0; i < 3; i++)
+        {
+            await using var c = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);
+            await c.ConnectAsync(3000);
+            await FrameCodec.WriteJsonAsync(c, new { type = "host-hello", origin = "chrome-extension://x/", pid = 1 });
+            Assert.Equal("host-ok", Parse((await FrameCodec.ReadFrameAsync(c))!).GetProperty("type").GetString());
+            Assert.Equal(i, (await Roundtrip(c, Hello(A))).GetProperty("lastSeq").GetInt64()); // i events were stored by earlier connections
+            await Roundtrip(c, Batch(A, i + 1, Event(A, i + 1)));
+        }
+        Assert.Equal(3, store.Count("events"));
+        cts.Cancel();
+        await server.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void Pipe_acl_allows_only_system_the_service_account_and_listed_users_and_denies_network()
+    {
+        var listed = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+        var rules = PipeServer.BuildSecurity([listed]).GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
+        string Sid(WellKnownSidType t) => new SecurityIdentifier(t, null).Value;
+
+        Assert.Contains(rules, r => r.AccessControlType == AccessControlType.Deny && r.IdentityReference.Value == Sid(WellKnownSidType.NetworkSid));
+        Assert.Contains(rules, r => r.AccessControlType == AccessControlType.Allow && r.IdentityReference.Value == Sid(WellKnownSidType.LocalSystemSid));
+        Assert.Contains(rules, r => r.AccessControlType == AccessControlType.Allow && r.IdentityReference.Value == WindowsIdentity.GetCurrent().User!.Value);
+        var user = Assert.Single(rules, r => r.IdentityReference.Value == listed);
+        Assert.True(user.PipeAccessRights.HasFlag(PipeAccessRights.ReadWrite));
+        Assert.False(user.PipeAccessRights.HasFlag(PipeAccessRights.ChangePermissions));
+
+        var allowed = rules.Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).ToHashSet();
+        foreach (var broad in new[] { WellKnownSidType.WorldSid, WellKnownSidType.AuthenticatedUserSid, WellKnownSidType.BuiltinUsersSid, WellKnownSidType.InteractiveSid })
+            Assert.DoesNotContain(Sid(broad), allowed); // never "Everyone"/"Users"
     }
 }

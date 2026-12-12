@@ -1,17 +1,26 @@
 // End-to-end smoke test: real NativeHost.exe <-> real Receiver.exe <-> SQLite, using Chrome's stdio framing.
-// usage: node tools/smoke-test.mjs <Receiver.exe> <NativeHost.exe>
-import { spawn } from 'node:child_process';
+// usage: node tools/smoke-test.mjs <Receiver.exe> <NativeHost.exe>            (development mode: private pipe, same-user receiver)
+//        node tools/smoke-test.mjs --layout <dir>                              (installed layout: <dir>\host + <dir>\receiver, production
+//                                                                               host, service-style ACL pipe, default pipe name, squatter check)
+import { spawn, execFileSync } from 'node:child_process';
+import net from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const [receiverExe, hostExe] = process.argv.slice(2);
+const layout = process.argv[2] === '--layout';
+const [receiverExe, hostExe] = layout
+  ? [join(process.argv[3], 'receiver', 'NivoraPulse.Receiver.exe'), join(process.argv[3], 'host', 'NivoraPulse.NativeHost.exe')]
+  : process.argv.slice(2);
 const dir = mkdtempSync(join(tmpdir(), 'pulse-smoke-'));
-const pipe = 'pulse-smoke-' + Date.now();
+const pipe = layout ? 'NivoraPulse.Monitor.v1' : 'pulse-smoke-' + Date.now();
 const db = join(dir, 'pulse.db');
 const ID = 'afcdfhjmmcmkkdhcdlfmbbffiolkgeke';
-const env = { ...process.env, NIVORA_PULSE_PIPE: pipe };
+const env = { ...process.env };
+if (layout) delete env.NIVORA_PULSE_PIPE; else env.NIVORA_PULSE_PIPE = pipe;
+const mySid = execFileSync((process.env.SystemRoot ?? 'C:\\Windows') + '\\System32\\whoami.exe', ['/user', '/fo', 'csv', '/nh']).toString().trim().split('","')[1].replace(/"/g, '');
+const receiverArgs = () => ['--db', db, '--allow-extension', ID, ...(layout ? ['--allow-user', mySid] : ['--pipe', pipe])];
 
 function startHost(origin = `chrome-extension://${ID}/`) {
   const p = spawn(hostExe, [origin], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -46,8 +55,19 @@ try {
   host.close();
   console.log('ok  app down -> APP_UNAVAILABLE');
 
+  if (layout) {
+    // 1b) a foreign process squats on the pipe name => the production host must refuse to hand it any data
+    const squatter = net.createServer(sock => { sock.on('data', () => {}); sock.on('error', () => {}); });
+    await new Promise(res => squatter.listen('\\\\.\\pipe\\' + pipe, res));
+    host = startHost();
+    r = await host.request({ type: 'hello', id: '1b', instanceId: 'smoke-instance-0001' });
+    assert.equal(r.type, 'error'); assert.equal(r.code, 'FORBIDDEN'); assert.match(r.message, /not served by the installed/);
+    host.close(); await new Promise(res => squatter.close(res));
+    console.log('ok  pipe squatter (node.exe) -> host refuses (FORBIDDEN)');
+  }
+
   // 2) receiver up
-  receiver = spawn(receiverExe, ['--db', db, '--pipe', pipe, '--allow-extension', ID], { stdio: ['ignore', 'pipe', 'pipe'] });
+  receiver = spawn(receiverExe, receiverArgs(), { stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise(res => receiver.stdout.on('data', d => String(d).includes('listening') && res()));
 
   host = startHost();
@@ -69,7 +89,7 @@ try {
 
   // 4) receiver restart keeps state (SQLite)
   receiver.kill(); await new Promise(res => receiver.on('exit', res));
-  receiver = spawn(receiverExe, ['--db', db, '--pipe', pipe, '--allow-extension', ID], { stdio: ['ignore', 'pipe', 'pipe'] });
+  receiver = spawn(receiverExe, receiverArgs(), { stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise(res => receiver.stdout.on('data', d => String(d).includes('listening') && res()));
   host = startHost();
   r = await host.request({ type: 'hello', id: '6', instanceId: 'smoke-instance-0001' });

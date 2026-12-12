@@ -3,13 +3,22 @@
 | Layer | Command | What it proves |
 |---|---|---|
 | Extension unit + scenario (89 tests) | `cd extension; npm test` | engine, privacy filter, outbox, dispatcher, transport, tracker against a fake browser with a manual clock |
-| .NET (21 tests) | `cd windows; dotnet test` | framing, validation, dedupe, ordering, gaps, SQLite persistence, usage view, named pipe + origin allow-list |
-| End-to-end smoke | see below | real NativeHost.exe + Receiver.exe + SQLite over Chrome's stdio framing |
+| .NET (23 tests) | `cd windows; dotnet test` | framing, validation, dedupe, ordering, gaps, SQLite persistence, usage view, named pipe + origin allow-list |
+| End-to-end smoke (+ `--layout` mode for the service setup) | see below | real NativeHost.exe + Receiver.exe + SQLite over Chrome's stdio framing |
 
 ```powershell
 cd windows; dotnet build -c Release; cd ..
 node tools/smoke-test.mjs windows\NivoraPulse.Receiver\bin\Release\net10.0\NivoraPulse.Receiver.exe windows\NivoraPulse.NativeHost\bin\Release\net10.0\NivoraPulse.NativeHost.exe
 ```
+
+Service-style check (production host, ACL pipe, default pipe name, a fake process squatting on the pipe name is refused):
+```powershell
+dotnet publish windows\NivoraPulse.NativeHost -c Release -o $env:TEMP\pulse\host
+dotnet publish windows\NivoraPulse.Receiver   -c Release -o $env:TEMP\pulse\receiver
+node tools/smoke-test.mjs --layout $env:TEMP\pulse
+```
+(stop the real service first if it is installed, the test uses the default pipe name). Installing the real service needs an elevated shell and is checked manually:
+`.\install\install.ps1`, reboot, `Get-Service NivoraPulseReceiver` shows *Running* before anyone logs in, extension → Test connection = Connected.
 
 ## Requirement → test map (extension/tests/tracker.test.js unless noted)
 | Scenario | Test |

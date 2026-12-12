@@ -6,8 +6,8 @@ Chrome/Edge (Manifest V3) extension that measures time spent on websites and han
 ```
 extension/   MV3 extension, plain JS (ES modules), zero runtime dependencies
 windows/     .NET 10: Contracts (wire models + framing), NativeHost (stdio<->pipe relay),
-             Receiver (named-pipe server + SQLite), Tests (xUnit)
-install/     install.ps1 / uninstall.ps1 (per-user, no admin)
+             Receiver (named-pipe server + SQLite; console or Windows service), Tests (xUnit)
+install/     install.ps1 / uninstall.ps1 (Windows service, auto-start; run elevated)
 schema/      event.schema.json
 tools/       gen-key.mjs, make-icons.mjs, smoke-test.mjs
 docs/        ARCHITECTURE.md  INSTALL.md  TESTING.md

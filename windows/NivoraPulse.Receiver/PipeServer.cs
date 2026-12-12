@@ -1,4 +1,6 @@
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using NivoraPulse.Contracts;
 
@@ -9,10 +11,14 @@ public sealed class ReceiverOptions
     public string PipeName { get; init; } = Protocol.DefaultPipeName;
     /// <summary>Extension IDs allowed to talk to us. Empty = accept any extension that the browser lets launch the host.</summary>
     public IReadOnlySet<string> AllowedExtensionIds { get; init; } = new HashSet<string>();
+    /// <summary>Windows user SIDs allowed to connect (service mode). Empty = current user only.</summary>
+    public IReadOnlyList<string> AllowedUserSids { get; init; } = [];
 }
 
 /// <summary>
-/// Named-pipe server. Pipes are created with CurrentUserOnly, so other Windows accounts cannot connect.
+/// Named-pipe server. Console mode: CurrentUserOnly. Service mode: explicit ACL (SYSTEM, our own account, the listed users;
+/// network logons denied). The first instance is created with FirstPipeInstance so a process that squatted on the pipe
+/// name before us makes startup fail instead of silently receiving the data.
 /// Every connection starts with a host-hello frame that carries the extension origin Chrome gave the native host.
 /// </summary>
 public sealed class PipeServer(ReceiverOptions options, RequestHandler handler, Action<string>? log = null)
@@ -20,10 +26,11 @@ public sealed class PipeServer(ReceiverOptions options, RequestHandler handler, 
     public async Task RunAsync(CancellationToken ct)
     {
         var connections = new List<Task>();
+        var first = true;
         while (!ct.IsCancellationRequested)
         {
-            var server = new NamedPipeServerStream(options.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            var server = CreateServer(first);
+            first = false;
             try { await server.WaitForConnectionAsync(ct); }
             catch (OperationCanceledException) { await server.DisposeAsync(); break; }
 
@@ -31,6 +38,30 @@ public sealed class PipeServer(ReceiverOptions options, RequestHandler handler, 
             connections.Add(Task.Run(() => ServeAsync(server, ct), CancellationToken.None));
         }
         await Task.WhenAll(connections);
+    }
+
+    private NamedPipeServerStream CreateServer(bool first)
+    {
+        var opts = PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None);
+        if (options.AllowedUserSids.Count == 0)
+        {
+            return new NamedPipeServerStream(options.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+                PipeTransmissionMode.Byte, opts | PipeOptions.CurrentUserOnly);
+        }
+        return NamedPipeServerStreamAcl.Create(options.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte, opts, 0, 0, BuildSecurity(options.AllowedUserSids));
+    }
+
+    public static PipeSecurity BuildSecurity(IEnumerable<string> allowedUserSids)
+    {
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
+        // Our own account needs FullControl, otherwise creating the 2nd..nth pipe instance fails with "access denied".
+        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+        foreach (var sid in allowedUserSids)
+            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        return security;
     }
 
     private async Task ServeAsync(NamedPipeServerStream pipe, CancellationToken ct)

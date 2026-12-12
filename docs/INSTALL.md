@@ -2,18 +2,36 @@
 
 Requirements: Windows 10/11, Chrome or Edge ≥ 116, .NET SDK 10 (to build), Node 20+ (tests only).
 
-## 1. Install the Windows side
+## 1. Install the Windows service
+From an **elevated** PowerShell (right-click → Run as administrator) in the repository folder:
 ```powershell
 .\install\install.ps1
 ```
-Publishes the native host and the receiver to `%LOCALAPPDATA%\NivoraPulse`, writes the host manifest
-(`allowed_origins` = this extension's ID only) and registers it under HKCU for Chrome and Edge. No admin rights.
+Preview first with `.\install\install.ps1 -DryRun` (no admin needed, changes nothing).
 
-Start the receiver and leave it running:
+What it does:
+| | |
+|---|---|
+| Service | **NivoraPulseReceiver**, start type *Automatic (Delayed Start)*: starts with Windows, no window, no login needed; restarts itself 5 s / 30 s / 60 s after a failure |
+| Runs as | virtual account `NT SERVICE\NivoraPulseReceiver` (no password, no administrator rights) |
+| Programs | `C:\Program Files\NivoraPulse\{host,receiver}` (standard users cannot modify them) |
+| Data + log | `C:\ProgramData\NivoraPulse\pulse.db`, `logs\receiver.log` – readable only by SYSTEM, Administrators, the service and the allowed users |
+| Pipe | only SYSTEM, the service and the allowed users can connect; network logons are denied |
+| Browsers | native messaging host registered in HKLM for Chrome and Edge, limited to this extension's ID |
+
+Only the accounts in `-AllowUser` (default: you) can send data. For other users:
 ```powershell
-& "$env:LOCALAPPDATA\NivoraPulse\receiver\NivoraPulse.Receiver.exe" --allow-extension afcdfhjmmcmkkdhcdlfmbbffiolkgeke
+.\install\install.ps1 -AllowUser "$env:COMPUTERNAME\alice","$env:COMPUTERNAME\bob"
 ```
-Data is stored in `%LOCALAPPDATA%\NivoraPulse\pulse.db` (override with `--db`).
+Re-run the script any time to upgrade (it replaces the service and binaries; your data stays).
+
+Manage it like any service:
+```powershell
+Get-Service NivoraPulseReceiver                 # status
+Restart-Service NivoraPulseReceiver             # (elevated)
+Get-Content "$env:ProgramData\NivoraPulse\logs\receiver.log" -Tail 20
+```
+Or use *services.msc*. For development you can still run `NivoraPulse.Receiver.exe` in a console (stop the service first, Ctrl+C to quit).
 
 ## 2. Load the extension
 1. Chrome: `chrome://extensions` · Edge: `edge://extensions`
@@ -43,15 +61,15 @@ and **red at 100%** (hover it for details). Tick **Notify me…** for a desktop 
 each is shown at most once per goal per day. Notifications use an optional browser permission that is requested only when you tick
 that box; nothing else changes if you decline. Alerts are not raised while tracking is paused or off.
 
-The Windows app keeps the full history in SQLite. For ad-hoc queries from a console:
+The Windows service keeps the full history in SQLite (`C:\ProgramData\NivoraPulse\pulse.db`). For a console report:
 ```powershell
-& "$env:LOCALAPPDATA\NivoraPulse\receiver\NivoraPulse.Receiver.exe" report            # all days
-& "$env:LOCALAPPDATA\NivoraPulse\receiver\NivoraPulse.Receiver.exe" report --day 2026-12-12
+& "$env:ProgramFiles\NivoraPulse\receiver\NivoraPulse.Receiver.exe" report
+& "$env:ProgramFiles\NivoraPulse\receiver\NivoraPulse.Receiver.exe" report --day 2026-12-12
 ```
 or query SQLite directly: `SELECT * FROM v_site_usage;`
 
 ## Uninstall
-`.\install\uninstall.ps1 -RemoveFiles` and remove the extension from the browser.
+Elevated PowerShell: `.\install\uninstall.ps1` (removes the service and registrations, keeps your data). Add `-RemoveFiles` to delete the programs and `-RemoveData` to also delete the database. Then remove the extension from the browser.
 
 ## Publishing to stores
 `tools/gen-key.mjs` creates a dev key. For the Chrome Web Store / Edge Add-ons the store assigns its own ID:

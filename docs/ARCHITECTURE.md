@@ -14,6 +14,19 @@
 └───────────────────────────────────────────┘
 ```
 
+## Running as a Windows service
+`NivoraPulse.Receiver.exe` is a .NET generic host (`AddWindowsService`): the same binary runs in a console or as the service
+`NivoraPulseReceiver` (Delayed Automatic start, virtual account, restart on failure; logs to `%ProgramData%\NivoraPulse\logs`).
+Because the service account differs from the browser user, the pipe cannot use "current user only"; instead:
+* **Pipe ACL**: SYSTEM, the service's own account (needed to create further pipe instances) and the `--allow-user` SIDs; **network logons denied**; never Everyone/Users.
+* **First-instance flag**: if another process already owns the pipe name the service fails to start (and logs it) rather than receiving data.
+* **Host verifies the server**: the native host (client) asks Windows which process serves the pipe (`GetNamedPipeServerProcessId`) and only talks
+  to `<install>\receiver\NivoraPulse.Receiver.exe`; the client connects with the *Anonymous* impersonation level so the server can never act as the user.
+* **Binaries in Program Files** (admin-writable only) and **data in ProgramData with a locked ACL** – a service runs the programs with its own rights,
+  so user-writable install folders would be a privilege-escalation hole.
+* Defence in depth on top: the receiver still checks the extension origin the browser handed to the host.
+The multi-user case (several allowed users) writes into one database; events carry per-browser-instance IDs but not a Windows user, so use separate installs if that separation matters.
+
 ## Why Native Messaging (not localhost HTTP)
 The browser itself enforces who may talk to the host (`allowed_origins` = our extension ID), there is no open port for other
 local processes or web pages to probe, and the OS identity of the pipe is restricted to the current user. The receiver adds a
