@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nivora Pulse – Dashboard</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="dash">
+  <header class="dash-head">
+    <div>
+      <h1>Browser activity</h1>
+      <div id="sub" class="hint"></div>
+    </div>
+    <div class="dash-actions">
+      <span id="status" class="pill">…</span>
+      <div class="seg" role="group" aria-label="Time range">
+        <button data-days="1" class="secondary">Today</button>
+        <button data-days="7" class="secondary">7 days</button>
+        <button data-days="30" class="secondary">30 days</button>
+        <button data-days="90" class="secondary">90 days</button>
+      </div>
+      <button id="export" class="secondary">Export CSV</button>
+      <button id="settings" class="secondary">Settings</button>
+    </div>
+  </header>
+
+  <section class="tiles" id="tiles" aria-live="polite"></section>
+
+  <section class="card">
+    <h2 id="chartTitle">Activity</h2>
+    <div id="chart" class="chart" role="img" aria-label="Time tracked per period"></div>
+  </section>
+
+  <section class="card">
+    <h2>Top sites</h2>
+    <table class="sites">
+      <thead><tr><th>#</th><th>Website</th><th class="num">Time</th><th>Share</th></tr></thead>
+      <tbody id="sites"></tbody>
+    </table>
+    <div id="empty" class="hint" hidden>No activity recorded in this period yet. Browse for a minute and come back.</div>
+    <button id="more" class="secondary" hidden>Show all</button>
+  </section>
+
+  <p class="hint">
+    Shown from data kept on this device (last 90 days). Time marked “estimated” was inferred, e.g. after an idle period, sleep or a browser crash.
+    Only the active tab of the focused window counts. Nothing here leaves your PC.
+  </p>
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>

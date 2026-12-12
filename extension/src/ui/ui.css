@@ -22,3 +22,24 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; pa
 label.row { display: block; margin: 6px 0; } textarea, input[type=number] { width: 100%; font: inherit; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
 .msg { min-height: 18px; margin-top: 8px; } .msg.err { color: var(--bad); } .msg.ok { color: var(--teal); }
 ul.plain { margin: 4px 0 0 18px; padding: 0; }
+
+/* ---- dashboard ---- */
+body.dash { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+.dash-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.dash-head h1 { font-size: 20px; }
+.dash-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg { display: inline-flex; } .seg button { border-radius: 0; margin-left: -1px; } .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; } .seg button:last-child { border-radius: 0 6px 6px 0; }
+button.active { background: var(--teal); color: #fff; border-color: var(--teal); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.tile, .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.tile .big { overflow-wrap: anywhere; } .card { margin-bottom: 14px; } .card h2 { margin-top: 0; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart .grid { stroke: var(--line); stroke-width: 1; } .chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .bar { fill: var(--teal); } .chart .bar:hover { filter: brightness(1.25); }
+table.sites { width: 100%; border-collapse: collapse; }
+.sites th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.sites td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.sites .num, .sites th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sites .domain { overflow-wrap: anywhere; font-weight: 500; }
+.meter { display: inline-block; vertical-align: middle; width: 140px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--teal); } .pct { margin-left: 8px; color: var(--muted); font-size: 12px; }

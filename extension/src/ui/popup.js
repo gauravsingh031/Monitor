@@ -44,6 +44,7 @@ $('toggle').addEventListener('click', async () => {
   const next = await send({ type: 'updateSettings', patch: { paused: !state.settings.paused } });
   if (next && !next.error) { state = next; receivedAt = Date.now(); render(); }
 });
+$('dashboard').addEventListener('click', () => { chrome.tabs.create({ url: chrome.runtime.getURL('src/ui/dashboard.html') }); window.close(); });
 $('settings').addEventListener('click', () => { chrome.runtime.openOptionsPage(); window.close(); });
 
 refresh();

@@ -55,6 +55,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     switch (msg?.type) {
       case 'getState':
         return tracker.getState();
+      case 'getDashboard':
+        return tracker.getDashboard(msg.days);
       case 'updateSettings':
         await saveSettings(storage, msg.patch ?? {});
         await tracker.onSettingsChanged();

@@ -25,6 +25,11 @@ Data is stored in `%LOCALAPPDATA%\NivoraPulse\pulse.db` (override with `--db`).
 Do this once per browser (Chrome and Edge each get their own instance ID; both feed the same database).
 
 ## 3. See the data
+Click the toolbar icon → **Dashboard** (or Settings → "Open the activity dashboard"): totals, a per-hour / per-day chart,
+top sites, 1/7/30/90-day ranges and CSV export. It reads the extension's own local data (last 90 days), so it works even
+when the Windows app is not running.
+
+The Windows app keeps the full history in SQLite. For ad-hoc queries from a console:
 ```powershell
 & "$env:LOCALAPPDATA\NivoraPulse\receiver\NivoraPulse.Receiver.exe" report            # all days
 & "$env:LOCALAPPDATA\NivoraPulse\receiver\NivoraPulse.Receiver.exe" report --day 2026-12-12

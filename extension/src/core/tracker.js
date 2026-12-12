@@ -173,6 +173,20 @@ export class Tracker {
     };
   }
 
+  /** Data for the dashboard page: the last `days` days including the still-open segment. */
+  async getDashboard(days = 7) {
+    const now = this.clock();
+    const n = Math.min(90, Math.max(1, Math.round(Number(days)) || 7));
+    const seg = this.engine.segment;
+    const live = seg ? { domain: seg.domain, startedAt: seg.startedAt, endedAt: now, estimated: !!seg.estimated } : null;
+    const state = await this.getState();
+    return {
+      days: await this.stats.getRange(now, n, live),
+      now, status: state.status, browser: this.browser, connection: state.connection,
+      trackFullUrl: this.settings.trackFullUrl,
+    };
+  }
+
   // ---------- internals ----------
 
   #run(fn) {
