@@ -10,6 +10,7 @@ public static class Protocol
     public const int Version = 1;
     public const string HostName = "com.nivora.pulse.monitor";
     public const string DefaultPipeName = "NivoraPulse.Monitor.v1";
+    public const string ServiceName = "NivoraPulseReceiver";
     /// <summary>Upper bound for a single frame. Chrome itself limits host-to-browser messages to 1 MiB.</summary>
     public const int MaxFrameBytes = 1024 * 1024;
 }

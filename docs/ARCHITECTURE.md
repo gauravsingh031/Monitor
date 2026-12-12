@@ -21,7 +21,8 @@ Because the service account differs from the browser user, the pipe cannot use "
 * **Pipe ACL**: SYSTEM, the service's own account (needed to create further pipe instances) and the `--allow-user` SIDs; **network logons denied**; never Everyone/Users.
 * **First-instance flag**: if another process already owns the pipe name the service fails to start (and logs it) rather than receiving data.
 * **Host verifies the server**: the native host (client) asks Windows which process serves the pipe (`GetNamedPipeServerProcessId`) and only talks
-  to `<install>\receiver\NivoraPulse.Receiver.exe`; the client connects with the *Anonymous* impersonation level so the server can never act as the user.
+  to the process the Service Control Manager reports as hosting the running `NivoraPulseReceiver` service (standard users cannot open service
+  processes, so an image-path check is impossible; only an administrator can create or change that service); the client connects with the *Anonymous* impersonation level so the server can never act as the user.
 * **Binaries in Program Files** (admin-writable only) and **data in ProgramData with a locked ACL** – a service runs the programs with its own rights,
   so user-writable install folders would be a privilege-escalation hole.
 * Defence in depth on top: the receiver still checks the extension origin the browser handed to the host.

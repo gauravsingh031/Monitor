@@ -1,7 +1,6 @@
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using NivoraPulse.Contracts;
@@ -15,9 +14,6 @@ using NivoraPulse.Contracts;
 // In production the pipe is served by the installed Windows service, whose identity we verify instead (see VerifyServer).
 var devPipe = Environment.GetEnvironmentVariable("NIVORA_PULSE_PIPE");
 var pipeName = devPipe ?? Protocol.DefaultPipeName;
-// Installed layout: <root>\host\NivoraPulse.NativeHost.exe  and  <root>\receiver\NivoraPulse.Receiver.exe (under Program Files:
-// not writable by standard users, so only an administrator can place a binary at that path).
-var expectedReceiver = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "receiver", "NivoraPulse.Receiver.exe"));
 var origin = args.FirstOrDefault(a => a.StartsWith("chrome-extension://", StringComparison.Ordinal)) ?? "";
 
 await using var stdin = Console.OpenStandardInput();
@@ -83,13 +79,18 @@ async Task<NamedPipeClientStream> ConnectAsync()
 }
 
 // Refuse to talk to anything but the installed receiver (defends against a process that created the pipe name first).
+// A standard user cannot open service processes (OpenProcess is denied), so we cannot inspect the server's image.
+// Instead we ask the Service Control Manager, which any user may query: the pipe server must be the process that
+// currently hosts the NivoraPulseReceiver service. Only an administrator can create or alter that service.
 void VerifyServer(NamedPipeClientStream client)
 {
     if (!Native.GetNamedPipeServerProcessId(client.SafePipeHandle, out var pid))
         throw new HostRejectedException("Cannot identify the process serving the pipe.");
-    var image = Native.GetProcessImagePath(pid) ?? throw new HostRejectedException("Cannot verify the process serving the pipe.");
-    if (!string.Equals(Path.GetFullPath(image), expectedReceiver, StringComparison.OrdinalIgnoreCase))
-        throw new HostRejectedException("The pipe is not served by the installed Nivora Pulse receiver.");
+    var servicePid = Native.GetServiceProcessId(Protocol.ServiceName);
+    if (servicePid is null)
+        throw new HostRejectedException("The Nivora Pulse receiver service is not installed or not running.");
+    if (servicePid.Value != pid)
+        throw new HostRejectedException("The pipe is not served by the installed Nivora Pulse receiver service.");
 }
 
 static string? TryGetId(byte[] frame)
@@ -109,27 +110,40 @@ static class Native
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder exeName, ref uint size);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatusEx(IntPtr service, int infoLevel, byte[] buffer, uint size, out uint needed);
 
-    private const uint ProcessQueryLimitedInformation = 0x1000;
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CloseServiceHandle(IntPtr handle);
 
-    internal static string? GetProcessImagePath(uint pid)
+    private const uint ScManagerConnect = 0x0001;
+    private const uint ServiceQueryStatus = 0x0004;
+
+    // SERVICE_STATUS_PROCESS: dwCurrentState is the 2nd DWORD, dwProcessId the 8th.
+    internal static uint? GetServiceProcessId(string serviceName)
     {
-        var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (handle == IntPtr.Zero) return null;
+        var scm = OpenSCManagerW(null, null, ScManagerConnect);
+        if (scm == IntPtr.Zero) return null;
         try
         {
-            var buffer = new StringBuilder(1024);
-            var size = (uint)buffer.Capacity;
-            return QueryFullProcessImageNameW(handle, 0, buffer, ref size) ? buffer.ToString() : null;
+            var svc = OpenServiceW(scm, serviceName, ServiceQueryStatus);
+            if (svc == IntPtr.Zero) return null;
+            try
+            {
+                var buffer = new byte[36];
+                if (!QueryServiceStatusEx(svc, 0, buffer, (uint)buffer.Length, out _)) return null;
+                var state = BitConverter.ToUInt32(buffer, 4);
+                var pid = BitConverter.ToUInt32(buffer, 28);
+                return state == 4 /* SERVICE_RUNNING */ && pid != 0 ? pid : null;
+            }
+            finally { CloseServiceHandle(svc); }
         }
-        finally { CloseHandle(handle); }
+        finally { CloseServiceHandle(scm); }
     }
 }

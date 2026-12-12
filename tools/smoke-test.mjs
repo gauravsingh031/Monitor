@@ -46,7 +46,7 @@ const evt = (seq, extra = {}) => ({ schemaVersion: 1, eventId: 'smoke-' + seq, i
   domain: 'github.com', url: null, timestamp: new Date().toISOString(), tabId: 1, windowId: 1, sessionId: 's', durationMs: 5000, previousDomain: null,
   previousUrl: null, reason: 'smoke', dataQuality: 'OBSERVED', incognito: false, ...extra });
 
-let receiver;
+let receiver; let skipRest = false;
 try {
   // 1) receiver NOT running => host answers APP_UNAVAILABLE (extension would buffer)
   let host = startHost();
@@ -61,10 +61,22 @@ try {
     await new Promise(res => squatter.listen('\\\\.\\pipe\\' + pipe, res));
     host = startHost();
     r = await host.request({ type: 'hello', id: '1b', instanceId: 'smoke-instance-0001' });
-    assert.equal(r.type, 'error'); assert.equal(r.code, 'FORBIDDEN'); assert.match(r.message, /not served by the installed/);
+    assert.equal(r.type, 'error'); assert.equal(r.code, 'FORBIDDEN'); assert.match(r.message, /service is not installed|not served by the installed/);
     host.close(); await new Promise(res => squatter.close(res));
     console.log('ok  pipe squatter (node.exe) -> host refuses (FORBIDDEN)');
+    // 1c) the real receiver run as a console app is not the registered service => the production host must refuse it too.
+    // (A genuine service run needs an elevated install; this proves the check fails closed. The relay itself is covered in dev mode.)
+    receiver = spawn(receiverExe, receiverArgs(), { stdio: ['ignore', 'pipe', 'pipe'] });
+    await new Promise(res => receiver.stdout.on('data', d => String(d).includes('listening') && res()));
+    host = startHost();
+    r = await host.request({ type: 'hello', id: '1c', instanceId: 'smoke-instance-0001' });
+    assert.equal(r.type, 'error'); assert.equal(r.code, 'FORBIDDEN');
+    host.close(); receiver.kill(); receiver = undefined;
+    console.log('ok  console receiver (not the service) -> host refuses (FORBIDDEN)');
+    console.log('SMOKE TEST PASSED (layout)');
+    process.exitCode = 0; skipRest = true;
   }
+  if (!skipRest) {
 
   // 2) receiver up
   receiver = spawn(receiverExe, receiverArgs(), { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -97,6 +109,7 @@ try {
   host.close();
   console.log('ok  receiver restart: lastSeq persisted =', r.lastSeq);
   console.log('SMOKE TEST PASSED');
+  }
 } finally {
   receiver?.kill();
   await new Promise(r => setTimeout(r, 300));

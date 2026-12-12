@@ -71,7 +71,7 @@ Log($"Database: {dbPath}");
 var options = new ReceiverOptions { PipeName = pipeName, AllowedExtensionIds = allowedExtensions, AllowedUserSids = allowedSids };
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [], ContentRootPath = AppContext.BaseDirectory });
 builder.Logging.ClearProviders(); // we log ourselves (file); the Event Log provider would need an admin-registered source
-builder.Services.AddWindowsService(o => o.ServiceName = "NivoraPulseReceiver");
+builder.Services.AddWindowsService(o => o.ServiceName = NivoraPulse.Contracts.Protocol.ServiceName);
 builder.Services.AddHostedService(_ => new ReceiverService(options, store, Log));
 await builder.Build().RunAsync();
 return 0;

@@ -121,11 +121,12 @@ foreach ($b in $Browsers) {
 # 7. start it and check
 Step "Starting service '$ServiceName'" {
   Start-Service -Name $ServiceName
+  $pipeUp = { [System.IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\NivoraPulse.Monitor.v1' }
   $deadline = (Get-Date).AddSeconds(20)
-  while ((Get-Date) -lt $deadline -and -not (Test-Path '\\.\pipe\NivoraPulse.Monitor.v1')) { Start-Sleep -Milliseconds 500 }
+  while ((Get-Date) -lt $deadline -and -not (& $pipeUp)) { Start-Sleep -Milliseconds 500 }
   $svc = Get-Service -Name $ServiceName
   if ($svc.Status -ne 'Running') { throw "Service is $($svc.Status). See $logPath" }
-  if (-not (Test-Path '\\.\pipe\NivoraPulse.Monitor.v1')) { throw "Service is running but the pipe did not appear. See $logPath" }
+  if (-not (& $pipeUp)) { throw "Service is running but the pipe did not appear. See $logPath" }
 }
 
 Write-Host ''
