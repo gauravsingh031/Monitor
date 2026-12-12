@@ -28,6 +28,8 @@ export class FakeBrowser {
   lastFocusedId = null;
   idle = 'active';
   badge = null;
+  notifications = [];
+  canNotify = true;
 
   addWindow(id, { incognito = false, state = 'normal' } = {}) { this.windows.set(id, { id, incognito, state, tabs: [] }); return this; }
   addTab(windowId, id, url, { active = false } = {}) {
@@ -59,6 +61,8 @@ export class FakeBrowser {
     queryIdleState: async () => this.idle,
     setIdleInterval: async () => {},
     setBadge: async b => { this.badge = b; },
+    canNotify: async () => this.canNotify,
+    notify: async n => { this.notifications.push(n); },
   };
 }
 
@@ -109,6 +113,10 @@ export class Harness {
 
   clock = () => this.now;
   advance(ms) { this.now += ms; return this; }
+  /** Lets time pass the way a live browser does: a heartbeat alarm every 30 s. */
+  async run(ms) {
+    for (let left = ms; left > 0;) { const step = Math.min(30_000, left); this.now += step; left -= step; await this.tracker.onHeartbeat(); }
+  }
 
   async boot() {
     this.outbox = new Outbox(this.storage, { maxEvents: this.maxEvents });

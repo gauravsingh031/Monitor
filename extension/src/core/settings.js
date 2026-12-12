@@ -1,4 +1,6 @@
 import { normalizeDomain } from './domain.js';
+import { normalizeOverrides } from './categories.js';
+import { normalizeGoals } from './goals.js';
 
 export const MIN_IDLE_SEC = 15; // chrome.idle.setDetectionInterval minimum
 export const MAX_IDLE_SEC = 600;
@@ -10,6 +12,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   trackFullUrl: false,
   excludedDomains: [],
   idleThresholdSec: 60,
+  categoryOverrides: {},   // {domain: category} - user re-labelling on top of the built-in map
+  goals: [],               // see goals.js
+  goalNotifications: false, // needs the optional 'notifications' permission, requested when switched on
 });
 
 export function normalizeSettings(raw = {}) {
@@ -22,6 +27,9 @@ export function normalizeSettings(raw = {}) {
     trackFullUrl: r.trackFullUrl === true,
     excludedDomains: [...new Set(excluded.map(normalizeDomain).filter(Boolean))].sort(),
     idleThresholdSec: Math.min(MAX_IDLE_SEC, Math.max(MIN_IDLE_SEC, idle)),
+    categoryOverrides: normalizeOverrides(r.categoryOverrides, normalizeDomain),
+    goals: normalizeGoals(r.goals),
+    goalNotifications: r.goalNotifications === true,
   };
 }
 

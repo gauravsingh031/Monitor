@@ -28,14 +28,39 @@
   <section class="tiles" id="tiles" aria-live="polite"></section>
 
   <section class="card">
+    <h2>Category split</h2>
+    <div id="split" class="split" role="img" aria-label="Share of time per category"></div>
+    <div id="legend" class="legend"></div>
+    <p class="hint" id="focusNote"></p>
+  </section>
+
+  <section class="card">
     <h2 id="chartTitle">Activity</h2>
     <div id="chart" class="chart" role="img" aria-label="Time tracked per period"></div>
   </section>
 
   <section class="card">
+    <h2>Today’s goals</h2>
+    <div id="goals" class="goals"></div>
+    <div id="goalsEmpty" class="hint" hidden>No goals yet. Add a limit (“at most 45 min on youtube.com”) or a target (“at least 4 h of Work”).</div>
+    <form id="goalForm" class="goal-form">
+      <select id="gType" aria-label="Goal type"><option value="limit">At most</option><option value="target">At least</option></select>
+      <input id="gMinutes" type="number" min="1" max="1440" value="60" aria-label="Minutes">
+      <span>minutes on</span>
+      <select id="gScope" aria-label="Applies to"><option value="category">a category</option><option value="site">a site</option></select>
+      <select id="gCat" aria-label="Category"></select>
+      <input id="gSite" list="siteList" placeholder="example.com" aria-label="Site" hidden>
+      <datalist id="siteList"></datalist>
+      <button type="submit">Add goal</button>
+    </form>
+    <label class="row"><input type="checkbox" id="gNotify"> Notify me when I’m close to a limit, or reach a target (once per goal per day)</label>
+    <div id="goalMsg" class="msg" role="status"></div>
+  </section>
+
+  <section class="card">
     <h2>Top sites</h2>
     <table class="sites">
-      <thead><tr><th>#</th><th>Website</th><th class="num">Time</th><th>Share</th><th><span class="sr">Delete</span></th></tr></thead>
+      <thead><tr><th>#</th><th>Website</th><th>Category</th><th class="num">Time</th><th>Share</th><th><span class="sr">Delete</span></th></tr></thead>
       <tbody id="sites"></tbody>
     </table>
     <div id="empty" class="hint" hidden>No activity recorded in this period yet. Browse for a minute and come back.</div>
@@ -55,6 +80,7 @@
   <p class="hint">
     Shown from data kept on this device (last 90 days). Time marked “estimated” was inferred, e.g. after an idle period, sleep or a browser crash.
     Only the active tab of the focused window counts. Nothing here leaves your PC.
+    <strong>Focus score</strong> = share of time in Work and Learning (Other counts half; Social and Entertainment count zero). Change a site’s category in the table below.
   </p>
   <script type="module" src="dashboard.js"></script>
 </body>

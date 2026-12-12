@@ -34,6 +34,17 @@ function render() {
     return li;
   }));
 
+  const goals = [...state.goals].sort((a, b) => ({ exceeded: 0, warning: 1, met: 2, progress: 3, ok: 4 })[a.state] - ({ exceeded: 0, warning: 1, met: 2, progress: 3, ok: 4 })[b.state]).slice(0, 3);
+  $('goalsBox').hidden = goals.length === 0;
+  $('goals').replaceChildren(...goals.map(g => {
+    const li = document.createElement('li');
+    const a = document.createElement('span'); a.textContent = `${g.type === 'limit' ? '≤' : '≥'} ${fmtDuration(g.limitMs)} ${g.label}`;
+    const b = document.createElement('span'); b.textContent = `${fmtDuration(g.usedMs)} · ${{ ok: 'ok', warning: 'close', exceeded: 'over', progress: 'in progress', met: 'met' }[g.state]}`;
+    if (g.state === 'exceeded') b.style.color = 'var(--bad)'; else if (g.state === 'warning') b.style.color = 'var(--warn)'; else if (g.state === 'met') b.style.color = 'var(--teal)';
+    li.append(a, b);
+    return li;
+  }));
+
   const toggle = $('toggle');
   toggle.disabled = !state.settings.enabled;
   toggle.textContent = state.settings.paused ? 'Resume tracking' : 'Pause tracking';

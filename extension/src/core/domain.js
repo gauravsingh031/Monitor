@@ -48,6 +48,13 @@ export function sanitizeUrl(rawUrl, { fullUrl = false } = {}) {
   return { domain, url };
 }
 
+/** True when `domain` is `target` or one of its subdomains. */
+export function domainMatches(domain, target) {
+  const host = domain.replace(/:\d+$/, '');
+  const t = target.replace(/:\d+$/, '');
+  return host === t || host.endsWith('.' + t);
+}
+
 /** True when `domain` equals an excluded entry or is a subdomain of one. */
 export function isExcluded(domain, excludedDomains) {
   if (!domain || !excludedDomains?.length) return false;

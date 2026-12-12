@@ -6,7 +6,16 @@
   "description": "Tracks time spent on websites in this browser and sends it only to the Nivora Pulse app on this PC. Domain-only by default.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvJaA89dFqnLM8k/9PUAkX9JQxBsf+wULcwFOpH8IqPTSq5+nHA+8gI7R0amPU8e7cywgr3DPpDoAetCgpcz4OxsmCtGVx8MxoT2P8WQ4YzfAm0IoWFTfb7b0J+TG9NBLJt7tKI1BIMgBlOLqJvXV47Lo59IIP46YF/MLek5qpKJThxPLiFpxInR7XUFSIZD2RGZ+VW7GzS+mbop06DpTeSAghqZv9umZ5sYOuZOB3We3OTxF5weWKIp2U88pyWToY0Gh7dxAf471QW+9zUuMdYh506CErQzACi3BIekeWPxMhzDkK2G45P2Jwy3t0VNcy4GgoCvVYoQ3gRSrP7sJEQIDAQAB",
-  "permissions": ["tabs", "idle", "storage", "alarms", "nativeMessaging"],
+  "permissions": [
+    "tabs",
+    "idle",
+    "storage",
+    "alarms",
+    "nativeMessaging"
+  ],
+  "optional_permissions": [
+    "notifications"
+  ],
   "background": {
     "service_worker": "src/background/index.js",
     "type": "module"

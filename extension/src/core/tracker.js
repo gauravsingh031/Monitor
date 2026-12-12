@@ -10,9 +10,12 @@
 import { SessionEngine, EventType, Quality } from './session-engine.js';
 import { sanitizeUrl, isExcluded } from './domain.js';
 import { loadSettings, isTrackingActive } from './settings.js';
-import { startOfLocalDay, datesForRange } from './stats.js';
+import { startOfLocalDay, datesForRange, dayKey } from './stats.js';
+import { evaluateGoals, worstLimitState, pendingAlerts } from './goals.js';
+import { fmtDuration } from '../ui/format.js';
 
 const STATE_KEY = 'tracker:state';
+const ALERTS_KEY = 'goalAlerts';
 const WINDOW_ID_NONE = -1;
 
 const DEFAULT_META = () => ({ idleState: 'active', idleReported: false, windowFocused: false, lastWindowId: null });
@@ -32,6 +35,7 @@ export class Tracker {
     this.engine = new SessionEngine({ newId });
     this.meta = DEFAULT_META();
     this.settings = null;
+    this.goalState = { worst: 'ok', items: [] };
   }
 
   // ---------- lifecycle ----------
@@ -129,6 +133,7 @@ export class Tracker {
   async onHeartbeat() {
     await this.#run(async () => {
       if (this.engine.hasOpenState) await this.#step(t => this.engine.reconcile(t, this.clock(), 'heartbeat'));
+      else if (this.settings.goals.length) { await this.#evaluateGoals(); await this.#updateBadge(); }
     });
     await this.dispatcher.flush();
   }
@@ -169,6 +174,7 @@ export class Tracker {
       todayEstimatedMs: day.estimatedMs,
       topDomains: Object.entries(day.domains).sort((a, b) => b[1] - a[1]).slice(0, 5),
       settings: s,
+      goals: await this.#computeGoals(),
       connection: this.dispatcher.snapshot(),
       now,
     };
@@ -185,6 +191,9 @@ export class Tracker {
       days: await this.stats.getRange(now, n, live),
       now, status: state.status, browser: this.browser, connection: state.connection,
       trackFullUrl: this.settings.trackFullUrl,
+      categoryOverrides: this.settings.categoryOverrides,
+      goals: await this.#computeGoals(),
+      goalNotifications: this.settings.goalNotifications,
     };
   }
 
@@ -202,6 +211,8 @@ export class Tracker {
       if (scope === 'all') await this.stats.deleteAll(now);
       else if (scope === 'range') await this.stats.deleteDays(datesForRange(now, n), now);
       else await this.stats.deleteDomain(domain, datesForRange(now, n), now);
+      await this.#evaluateGoals();
+      await this.#updateBadge();
     });
   }
 
@@ -238,6 +249,7 @@ export class Tracker {
     await this.#emitAll(events);
     for (const seg of segments) await this.stats.addSegment(seg);
     await this.#persist();
+    await this.#evaluateGoals();
     await this.#updateBadge();
   }
 
@@ -270,13 +282,52 @@ export class Tracker {
     return this.storage.set({ [STATE_KEY]: { engine: this.engine.snapshot(), meta: this.meta } });
   }
 
+  /** Computes today's progress for every goal, remembers the worst limit state for the badge and raises each alert once. */
+  async #evaluateGoals() {
+    const items = await this.#computeGoals();
+    this.goalState = { worst: worstLimitState(items), items };
+    if (items.length && this.settings.goalNotifications && isTrackingActive(this.settings)) await this.#raiseAlerts(items, this.clock());
+  }
+
+  /** Pure read: today's progress for every goal, including the visit that is still open. No alerts, no state changes. */
+  async #computeGoals() {
+    const goals = this.settings?.goals ?? [];
+    if (goals.length === 0) return [];
+    const now = this.clock();
+    const seg = this.engine.segment;
+    const live = seg ? { domain: seg.domain, startedAt: seg.startedAt, endedAt: now, estimated: !!seg.estimated } : null;
+    const [today] = await this.stats.getRange(now, 1, live);
+    return evaluateGoals(goals, today, this.settings.categoryOverrides);
+  }
+
+  async #raiseAlerts(items, now) {
+    const date = dayKey(now);
+    let state = (await this.storage.get(ALERTS_KEY))[ALERTS_KEY];
+    if (!state || state.date !== date) state = { date, fired: [] }; // a new day starts with a clean slate
+    const alerts = pendingAlerts(items, state.fired, fmtDuration);
+    if (alerts.length === 0) return;
+    // Mark as fired first: an alert is shown at most once per goal and day, even if showing it fails.
+    for (const a of alerts) state.fired.push(...a.keys);
+    await this.storage.set({ [ALERTS_KEY]: state });
+    if (!(await this.api.canNotify?.())) return; // permission not granted (or revoked): stay silent
+    for (const a of alerts) {
+      try { await this.api.notify({ id: `pulse-${a.keys.at(-1)}-${date}`, title: a.title, message: a.message }); } catch (e) { this.log('error', e); }
+    }
+  }
+
   async #updateBadge() {
     const s = this.settings;
-    const b = !s.enabled ? { text: 'OFF', color: '#6b7280', title: 'Nivora Pulse: tracking is turned off' }
-      : s.paused ? { text: 'II', color: '#d97706', title: 'Nivora Pulse: paused' }
-        : { text: 'ON', color: '#0d9488', title: 'Nivora Pulse: tracking this browser' };
-    if (b.text === this.#lastBadge) return;
-    this.#lastBadge = b.text;
+    const worst = this.goalState.worst;
+    const hit = this.goalState.items.find(i => i.type === 'limit' && i.state === worst);
+    let b;
+    if (!s.enabled) b = { text: 'OFF', color: '#6b7280', title: 'Nivora Pulse: tracking is turned off' };
+    else if (s.paused) b = { text: 'II', color: '#d97706', title: 'Nivora Pulse: paused' };
+    else if (worst === 'exceeded') b = { text: 'ON', color: '#dc2626', title: `Nivora Pulse: limit reached – ${hit.label} (${fmtDuration(hit.usedMs)} of ${fmtDuration(hit.limitMs)})` };
+    else if (worst === 'warning') b = { text: 'ON', color: '#d97706', title: `Nivora Pulse: nearing limit – ${hit.label} (${fmtDuration(hit.usedMs)} of ${fmtDuration(hit.limitMs)})` };
+    else b = { text: 'ON', color: '#0d9488', title: 'Nivora Pulse: tracking this browser' };
+    const key = b.text + b.color + b.title;
+    if (key === this.#lastBadge) return;
+    this.#lastBadge = key;
     await this.api.setBadge(b);
   }
 }

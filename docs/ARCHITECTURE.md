@@ -47,7 +47,7 @@ At-least-once from the extension, exactly-once effect at the receiver, in logica
 
 ## Permissions (and why)
 `tabs` (read active tab URL → domain), `idle` (idle/lock state), `storage` (settings, outbox, state), `alarms` (30 s heartbeat; MV3 workers
-cannot hold timers), `nativeMessaging` (local app). **No** host permissions, content scripts, cookies, webRequest, history or `<all_urls>`;
+cannot hold timers), `nativeMessaging` (local app). Optional: `notifications` (only requested when the user turns goal notifications on). **No** host permissions, content scripts, cookies, webRequest, history or `<all_urls>`;
 `incognito: "not_allowed"`. Because `tabs` is needed for even the domain, full-URL recording is gated by a setting (with confirmation), not by a
 separate browser permission prompt.
 

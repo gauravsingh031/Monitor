@@ -35,3 +35,21 @@ export function toCsv(days) {
   }
   return rows.join('\n') + '\n';
 }
+
+// ---- categories ----
+import { CATEGORIES, categorize, categoryTotals, focusScore, focusLabel } from '../core/categories.js';
+export { CATEGORIES, categorize, categoryTotals, focusScore, focusLabel };
+
+/** Per-category share of the period: [{category, ms, share}] in fixed category order. */
+export function categorySplit(totals) {
+  const total = Object.values(totals).reduce((a, b) => a + b, 0);
+  return CATEGORIES.map(category => ({ category, ms: totals[category] ?? 0, share: total ? (totals[category] ?? 0) / total : 0 }));
+}
+
+/** Daily series split by category, for the stacked bar chart. */
+export function dailyStacks(days, overrides) {
+  return days.map(d => {
+    const parts = categoryTotals([d], overrides);
+    return { label: d.date.slice(5), title: d.date, ms: d.totalMs, parts };
+  });
+}

@@ -12,6 +12,13 @@ export function createChromeApi() {
     },
     queryIdleState: seconds => chrome.idle.queryState(seconds),
     async setIdleInterval(seconds) { chrome.idle.setDetectionInterval(seconds); },
+    // 'notifications' is an OPTIONAL permission, requested only when the user switches goal notifications on.
+    async canNotify() {
+      try { return !!chrome.notifications && (await chrome.permissions.contains({ permissions: ['notifications'] })); } catch { return false; }
+    },
+    async notify({ id, title, message }) {
+      await chrome.notifications.create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message });
+    },
     async setBadge({ text, color, title }) {
       await chrome.action.setBadgeText({ text });
       await chrome.action.setBadgeBackgroundColor({ color });
