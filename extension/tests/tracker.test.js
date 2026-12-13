@@ -152,6 +152,36 @@ test('system idle: time before the idle threshold counts, the idle wait does not
   assert.equal((await h.stats.getDay(h.now)).totalMs, 250 * S);
 });
 
+test('idle but the focused tab is playing audio (video/music): time keeps counting; silent idle still does not', async () => {
+  const h = await withBrowser(simple());
+  h.browser.windows.get(1).tabs.find(t => t.id === 11).audible = true;
+  await h.focus(1);
+  await h.run(60 * S);
+  await h.idle('idle');                                    // no keyboard/mouse for 60 s, but a video is playing
+  await h.run(840 * S);                                    // heartbeats keep the segment alive
+  const seg = h.tracker.engine.segment;
+  const [today] = await h.stats.getRange(h.now, 1, { domain: seg.domain, startedAt: seg.startedAt, endedAt: h.now });
+  assert.equal(today.totalMs, 900 * S);
+  h.browser.windows.get(1).tabs.find(t => t.id === 11).audible = false; // video ends
+  await h.run(60 * S);
+  assert.equal(h.tracker.engine.segment, null);            // silent + idle: no longer counted
+  const total = (await h.stats.getDay(h.now)).totalMs;
+  assert.ok(total >= 900 * S && total <= 960 * S, `total ${total}`);
+});
+
+test('idle in a fullscreen window (muted video): keeps counting', async () => {
+  const h = await withBrowser(simple());
+  h.browser.windows.get(1).state = 'fullscreen';
+  await h.focus(1);
+  await h.run(60 * S);
+  await h.idle('idle');
+  await h.run(300 * S);
+  assert.ok(h.tracker.engine.segment, 'segment still open');
+  h.browser.windows.get(1).state = 'normal';
+  await h.run(60 * S);
+  assert.equal(h.tracker.engine.segment, null);
+});
+
 test('screen lock is exact (not back-dated) and observed', async () => {
   const h = await withBrowser(simple());
   await h.focus(1);

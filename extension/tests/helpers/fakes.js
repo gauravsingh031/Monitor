@@ -32,10 +32,10 @@ export class FakeBrowser {
   canNotify = true;
 
   addWindow(id, { incognito = false, state = 'normal' } = {}) { this.windows.set(id, { id, incognito, state, tabs: [] }); return this; }
-  addTab(windowId, id, url, { active = false } = {}) {
+  addTab(windowId, id, url, { active = false, audible = false } = {}) {
     const w = this.windows.get(windowId);
     if (active) w.tabs.forEach(t => (t.active = false));
-    w.tabs.push({ id, url, active, incognito: w.incognito, windowId });
+    w.tabs.push({ id, url, active, audible, incognito: w.incognito, windowId });
     return this;
   }
   focus(id) { this.focusedId = id; this.lastFocusedId = id; }

@@ -113,6 +113,7 @@ export class Tracker {
         return this.#apply('idle_ended');
       }
       if (this.engine.hasOpenState && !this.meta.idleReported) {
+        if (await this.#computeTarget()) return this.#persist(); // audible tab in the focused window: keep counting
         // chrome.idle reports "idle" only after `threshold` seconds without input, so the user actually stopped then.
         const backdate = state === 'idle' ? this.settings.idleThresholdSec * 1000 : 0;
         const startedAt = this.engine.segment?.startedAt ?? this.engine.session?.startedAt ?? now;
@@ -132,7 +133,8 @@ export class Tracker {
   /** 30-second heartbeat alarm: keeps lastSeenAt fresh, detects sleep/crash gaps and retries delivery. */
   async onHeartbeat() {
     await this.#run(async () => {
-      if (this.engine.hasOpenState) await this.#step(t => this.engine.reconcile(t, this.clock(), 'heartbeat'));
+      // While 'idle' we also reconcile, so a tab that starts playing audio is picked up and one that stops is closed.
+      if (this.engine.hasOpenState || this.meta.idleState === 'idle') await this.#step(t => this.engine.reconcile(t, this.clock(), 'heartbeat'));
       else if (this.settings.goals.length) { await this.#evaluateGoals(); await this.#updateBadge(); }
     });
     await this.dispatcher.flush();
@@ -225,12 +227,16 @@ export class Tracker {
   }
 
   async #computeTarget() {
-    if (!this.settings || !isTrackingActive(this.settings) || this.meta.idleState !== 'active') return null;
+    if (!this.settings || !isTrackingActive(this.settings) || this.meta.idleState === 'locked') return null;
     const win = await this.api.getLastFocusedWindow();
     // Not focused (another app, DevTools, lock screen) or minimized => nothing is being viewed.
     if (!win || !win.focused || win.state === 'minimized' || win.incognito) return null;
     const tab = await this.api.getActiveTab(win.id);
     if (!tab || tab.incognito) return null; // never record private browsing, even if the user enabled the extension there
+    // chrome.idle only sees keyboard/mouse input, so someone watching a video or listening to music looks "idle".
+    // A visible tab that is playing audio (or a fullscreen window) counts as being used; silent idle time still does not.
+    // A fullscreen browser window (YouTube/Netflix theatre mode, even when muted) counts the same way.
+    if (this.meta.idleState !== 'active' && !tab.audible && win.state !== 'fullscreen') return null;
     const clean = sanitizeUrl(tab.url || tab.pendingUrl, { fullUrl: this.settings.trackFullUrl });
     if (!clean || isExcluded(clean.domain, this.settings.excludedDomains)) return null; // restricted page / excluded site
     return { tabId: tab.id, windowId: win.id, domain: clean.domain, url: clean.url };

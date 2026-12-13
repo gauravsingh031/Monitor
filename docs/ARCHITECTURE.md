@@ -70,6 +70,8 @@ separate browser permission prompt.
 * There is **no browser-shutdown event**. Shutdown/crash is inferred on next start from `lastSeenAt` (≤ 30 s error, flagged ESTIMATED).
 * `chrome.idle` is system-wide input idle (≥ 15 s granularity), not "attention": reading or watching video without input is classed idle after
   the threshold (default 60 s, configurable). There is no per-page signal without content scripts, which we deliberately do not use.
+  One exception: a visible tab in the focused window that is *playing audio* (`tab.audible`) or any fullscreen browser window keeps counting while the user is input-idle, so video and
+  music are not cut off. Silent reading without input is still treated as idle; raise the idle threshold in Settings if that undercounts for you.
 * Focus: `onFocusChanged(NONE)` fires when any non-browser window (or DevTools) takes focus, and can fire transiently while moving between
   two browser windows; both are handled, but a transient may split one visit into two adjacent segments.
 * Sleep may not produce an idle event. It is detected on resume by the heartbeat gap; the segment is closed at the last heartbeat before
